@@ -2542,9 +2542,16 @@ document.addEventListener('DOMContentLoaded',()=>{
     render();
   });
 
-  setTheme(localStorage.getItem('pl_th')||(!localStorage.getItem('pl_user_theme')&&creator.defaultTheme)||'default',0);
-  if(localStorage.getItem('pl_accent')) applyCustomAccent(localStorage.getItem('pl_accent'));
-  else if(!localStorage.getItem('pl_user_theme') && creator.customAccent) applyCustomAccent(creator.customAccent);
+  {
+    const savedTh=localStorage.getItem('pl_th');
+    const userChose=localStorage.getItem('pl_user_theme')==='1';
+    let th='default';
+    if(savedTh) th=savedTh;
+    else if(!userChose && creator.defaultTheme) th=creator.defaultTheme;
+    setTheme(th,0);
+    // re-apply custom accent only if user saved one
+    if(userChose && localStorage.getItem('pl_accent')) applyCustomAccent(localStorage.getItem('pl_accent'));
+  }
   setLang(localStorage.getItem('pl_lg')||'ru',0);
   document.getElementById('langSel').onchange=e=>setLang(e.target.value);
   document.getElementById('themeBtn').onclick=()=>{
@@ -2651,7 +2658,50 @@ function updWC(id,i){
   if(inp) inp.classList.toggle('over', wLimit > 0 && c>=wLimit);
 }
 
-function onKey(e,id,i){if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();addLine(id);setTimeout(()=>document.querySelector(`[data-b="${id}"][data-i="${i+1}"]`)?.focus(),20)}}
+function refreshLineDecor(id,i){
+  // update syllable / rhyme badges without destroying textarea focus
+  try{
+    const b=blocks.find(x=>x.id===id); if(!b) return;
+    const line=b.lines[i]||'';
+    const row=document.querySelector(`textarea[data-b="${id}"][data-i="${i}"]`)?.closest('.row');
+    if(!row) return;
+    if(modeSyl){
+      let sylEl=row.querySelector('.syl');
+      const syl=countSyllables(line);
+      if(!sylEl){
+        sylEl=document.createElement('span');
+        sylEl.className='syl';
+        sylEl.title='слоги';
+        const wc=row.querySelector('.wc');
+        if(wc) row.insertBefore(sylEl, wc); else row.appendChild(sylEl);
+      }
+      sylEl.textContent=syl+' сл';
+      sylEl.classList.toggle('hot', syl>=12);
+    }
+    if(modeRhyme){
+      const map=buildRhymeMap(b.lines);
+      const rk=map[i];
+      const wc=row.querySelector('.wc');
+      if(wc){
+        // strip old rhyme tags
+        wc.querySelectorAll('.rhyme-tag').forEach(t=>t.remove());
+        if(rk){
+          const tag=document.createElement('span');
+          tag.className='rhyme-tag rhyme-'+rk;
+          tag.textContent=rk.toUpperCase();
+          wc.appendChild(tag);
+        }
+      }
+    }
+  }catch(e){}
+}
+function onKey(e,id,i){
+  if(e.key==='Enter'&&!e.shiftKey){
+    e.preventDefault();
+    addLine(id);
+    setTimeout(()=>document.querySelector(`[data-b="${id}"][data-i="${i+1}"]`)?.focus(),20);
+  }
+}
 function autoSize(el){el.style.height='auto';el.style.height=Math.max(42,el.scrollHeight)+'px'}
 function esc(s){return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
 
@@ -2683,7 +2733,7 @@ function render(){
       return `<div class="row"><span class="num">${i+1}</span>
         <textarea class="inp ${over?'over':''}" data-b="${b.id}" data-i="${i}" rows="1" placeholder="Строка ${i+1}..."
           style="${padRight?('padding-right:'+(52+padRight)+'px'):''}"
-          oninput="updateLine(${b.id},${i},this.value);autoSize(this);if(modeSyl||modeRhyme)render()" onkeydown="onKey(event,${b.id},${i})">${esc(line)}</textarea>
+          oninput="updateLine(${b.id},${i},this.value);autoSize(this);refreshLineDecor(${b.id},${i})" onkeydown="onKey(event,${b.id},${i})">${esc(line)}</textarea>
         ${sylHtml}
         <span class="wc ${over?'limit':warn?'warn':''}" data-b="${b.id}" data-i="${i}">${wcText}${rhymeHtml}</span>
         <button type="button" class="line-x" title="Удалить строку" onclick="removeLine(${b.id},${i})">×</button></div>`;
@@ -2969,12 +3019,22 @@ function loadUserLinks(){
 }
 
 function setTheme(n,save=1){
-  if(n==='default') document.documentElement.removeAttribute('data-theme');
-  else document.documentElement.setAttribute('data-theme',n);
-  document.querySelectorAll('.ts').forEach(s=>s.classList.toggle('on',s.dataset.t===n));
+  n = n || 'default';
+  // remove custom accent overrides so theme CSS variables work
+  const root=document.documentElement;
+  root.style.removeProperty('--accent');
+  root.style.removeProperty('--accent2');
+  root.style.removeProperty('--accent-soft');
+  root.style.removeProperty('--accent-ink');
+  if(n==='default') root.removeAttribute('data-theme');
+  else root.setAttribute('data-theme',n);
+  document.querySelectorAll('.ts').forEach(s=>s.classList.toggle('on', (s.dataset.t||'default')===n));
   if(save){
     localStorage.setItem('pl_th',n);
-    localStorage.setItem('pl_user_theme','1'); // user chose — don't overwrite from site config
+    localStorage.setItem('pl_user_theme','1');
+    // choosing a preset theme cancels sticky custom accent
+    localStorage.removeItem('pl_accent');
+    if(creator) creator.customAccent='';
   }
 }
 function saveUserSettings(){
